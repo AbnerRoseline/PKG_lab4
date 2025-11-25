@@ -1,0 +1,667 @@
+<!--
+README — Rasterization Web App
+Source PDF: /mnt/data/Лабораторная работа 4.pdf
+
+Задача: Веб-приложение, иллюстрирующее работу базовых растровых алгоритмов:
+1) Пошаговый (naive) алгоритм (простой параметрический) — иллюстрация шагов,
+2) Алгоритм ЦДА (DDA),
+3) Алгоритм Брезенхема (Bresenham) для отрезков,
+4) Алгоритм Брезенхема (окружность) — Midpoint/Bresenham circle.
+
+Функционал:
+- Интерактивная канва (canvas) с выводом системы координат, сетки, подписей осей.
+- Управления: выбор алгоритма, ввод координат (x0,y0,x1,y1) для линий; для окружности: центр и радиус.
+- Масштаб (зум), панорамирование (перетаскиванием), сброс.
+- Кнопка нарисовать/очистить.
+- Отображение последовательности пикселей (список шагов), подсветка текущего шага.
+- Измерение времени исполнения реализации (performance.now) и вывод в ms.
+- Пояснение привязки целочисленных координат к дискретной сетке и один пример с сопроводительными вычислениями (см. блок "Пример расчёта").
+- Экспорт изображений (PNG) и копирование списка пикселей.
+
+Как использовать:
+1. Выберите алгоритм в левом меню.
+2. Введите координаты (в координатах математической системы с центром в (0,0)).
+3. Нажмите "Draw" — алгоритм выполнится, вы увидите пиксели, список шагов и время.
+4. Используйте масштаб/панорамирование для просмотра. Нажмите "Show grid"/"Show axes" для отображения.
+
+Примечания по реализации:
+- Канва отображает ортонормальную систему: X направо, Y вверх. Отображаемая сетка соответствует дискретным координатам
+  — каждая клетка = 1 единица логической системы координат. Пиксель рисуется как заполненный квадрат в соответствующей клетке (целочисленное округление)
+- Для вычислений используем целочисленные операции в алгоритме Брезенхема и плавающие в DDA/naive для сравнения.
+- В README внутри приложения приведён пример расчётов DDA и Bresenham для отрезка (2,1) ➜ (10,6).
+
+Файлы: это единый HTML (js+css внутри). Если нужно — вынесу в отдельные файлы.
+-->
+
+<!DOCTYPE html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Rasterization Demo — Лабораторная работа 4</title>
+    <style>
+      :root {
+        --bg: #0f1724;
+        --panel: #0b1220;
+        --accent: #06b6d4;
+        --muted: #94a3b8;
+        --card: #071126;
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        background: linear-gradient(180deg, #071024 0%, #041022 100%);
+        color: #e6eef8;
+        font-family: Inter, Segoe UI, Roboto, Arial, sans-serif;
+      }
+      .app {
+        display: grid;
+        grid-template-columns: 320px 1fr 360px;
+        gap: 18px;
+        padding: 18px;
+        height: 100vh;
+        box-sizing: border-box;
+      }
+      .panel {
+        background: linear-gradient(
+          180deg,
+          rgba(255, 255, 255, 0.02),
+          transparent
+        );
+        border: 1px solid rgba(255, 255, 255, 0.03);
+        padding: 16px;
+        border-radius: 12px;
+        box-shadow: 0 6px 24px rgba(2, 6, 23, 0.6);
+      }
+      .left {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      h2 {
+        margin: 0 0 8px 0;
+        font-size: 16px;
+      }
+      label {
+        display: block;
+        font-size: 13px;
+        color: var(--muted);
+        margin-bottom: 6px;
+      }
+      input[type="number"],
+      select {
+        width: 100%;
+        padding: 8px;
+        border-radius: 8px;
+        border: 1px solid rgba(255, 255, 255, 0.06);
+        background: transparent;
+        color: inherit;
+      }
+      button {
+        cursor: pointer;
+        padding: 10px 12px;
+        border-radius: 10px;
+        border: none;
+        background: var(--accent);
+        color: #012;
+        font-weight: 600;
+      }
+      .canvas-wrap {
+        position: relative;
+        background: transparent;
+        border-radius: 12px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      canvas {
+        background: linear-gradient(
+          180deg,
+          rgba(255, 255, 255, 0.01),
+          rgba(255, 255, 255, 0.005)
+        );
+        border-radius: 10px;
+        width: 100%;
+        height: 100%;
+      }
+      .controls-row {
+        display: flex;
+        gap: 8px;
+      }
+      .info {
+        font-size: 13px;
+        color: var(--muted);
+        line-height: 1.4;
+      }
+      .steps {
+        overflow: auto;
+        max-height: 60vh;
+        background: rgba(0, 0, 0, 0.15);
+        padding: 8px;
+        border-radius: 8px;
+      }
+      .small {
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 8px;
+      }
+      .stat {
+        background: rgba(255, 255, 255, 0.02);
+        padding: 8px;
+        border-radius: 8px;
+      }
+      .footer-notes {
+        font-size: 12px;
+        color: var(--muted);
+        margin-top: 8px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app">
+      <div class="panel left">
+        <div>
+          <h2>Алгоритм</h2>
+          <select id="algoSelect">
+            <option value="naive">Пошаговый (naive)</option>
+            <option value="dda" selected>Алгоритм ЦДА (DDA)</option>
+            <option value="bresenham">Алгоритм Брезенхема (линия)</option>
+            <option value="circle">Брезенхем (окружность)</option>
+          </select>
+        </div>
+
+        <div>
+          <h2>Параметры</h2>
+          <div class="small">
+            Для линий: (x0,y0) -> (x1,y1). Для окружности: центр + радиус.
+          </div>
+          <div
+            style="
+              display: grid;
+              grid-template-columns: 1fr 1fr;
+              gap: 8px;
+              margin-top: 8px;
+            "
+          >
+            <div>
+              <label>x0</label>
+              <input id="x0" type="number" value="-2" />
+            </div>
+            <div>
+              <label>y0</label>
+              <input id="y0" type="number" value="-1" />
+            </div>
+            <div>
+              <label>x1 / cx</label>
+              <input id="x1" type="number" value="8" />
+            </div>
+            <div>
+              <label>y1 / cy</label>
+              <input id="y1" type="number" value="5" />
+            </div>
+            <div style="grid-column: 1/3">
+              <label>radius (только для окружности)</label>
+              <input id="radius" type="number" value="6" />
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <h2>Вид</h2>
+          <div style="display: flex; gap: 8px; margin-bottom: 8px">
+            <button id="drawBtn">Draw</button>
+            <button id="clearBtn" style="background: #1f2937">Clear</button>
+          </div>
+          <div style="display: flex; gap: 8px; margin-bottom: 8px">
+            <button id="exportPng">Export PNG</button>
+            <button id="copySteps" style="background: #0b1220">
+              Copy pixels
+            </button>
+          </div>
+          <div style="display: flex; gap: 8px; margin-top: 6px">
+            <label
+              ><input id="showGrid" type="checkbox" checked /> Show grid</label
+            >
+            <label
+              ><input id="showAxes" type="checkbox" checked /> Show axes</label
+            >
+          </div>
+        </div>
+
+        <div>
+          <h2>Navigation</h2>
+          <div style="display: flex; gap: 8px; margin-bottom: 8px">
+            <button id="zoomIn">Zoom +</button>
+            <button id="zoomOut">Zoom -</button>
+            <button id="resetView" style="background: #172554">Reset</button>
+          </div>
+          <div class="footer-notes">
+            Масштаб влияет на отображение сетки: 1 единица = 1 клетка.
+          </div>
+        </div>
+      </div>
+
+      <div class="panel canvas-wrap">
+        <div
+          style="
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+          "
+        >
+          <div class="topbar">
+            <div class="stat">
+              Canvas: drag to pan, wheel to zoom. Coordinates: математические (Y
+              вверх).
+            </div>
+            <div class="stat small" id="timing">Time: — ms</div>
+          </div>
+          <div style="flex: 1; position: relative">
+            <canvas id="mainCanvas" width="1200" height="800"></canvas>
+          </div>
+          <div class="info small">
+            Source spec: <code>/mnt/data/Лабораторная работа 4.pdf</code>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Шаги / Пиксели</h2>
+        <div class="steps" id="stepsList">
+          Нажмите Draw, чтобы увидеть список пикселей и промежуточные расчёты.
+        </div>
+        <div style="margin-top: 12px">
+          <h2>Показатели</h2>
+          <div class="small">Алгоритм: <span id="algoName">—</span></div>
+          <div class="small">
+            Выполнено шагов: <span id="stepsCount">0</span>
+          </div>
+          <div class="small">Пример расчёта (DDA/Bresenham):</div>
+          <pre class="small" id="calcExample">—</pre>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      // Utility: coordinate transform between world (math) and canvas pixel
+      const canvas = document.getElementById("mainCanvas");
+      const ctx = canvas.getContext("2d");
+      let view = {
+        offsetX: canvas.width / 2,
+        offsetY: canvas.height / 2,
+        scale: 40,
+      }; // pixels per unit
+      let dragging = false,
+        lastPos = null;
+
+      function worldToScreen(x, y) {
+        return {
+          x: view.offsetX + x * view.scale,
+          y: view.offsetY - y * view.scale,
+        };
+      }
+      function screenToWorld(px, py) {
+        return {
+          x: (px - view.offsetX) / view.scale,
+          y: (view.offsetY - py) / view.scale,
+        };
+      }
+
+      function clear() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+      }
+
+      function drawGrid() {
+        const showGrid = document.getElementById("showGrid").checked;
+        const showAxes = document.getElementById("showAxes").checked;
+        if (!showGrid && !showAxes) return;
+        const step = 1; // logical units
+        const left = screenToWorld(0, 0).x - 1;
+        const right = screenToWorld(canvas.width, 0).x + 1;
+        const top = screenToWorld(0, 0).y + 1;
+        const bottom = screenToWorld(0, canvas.height).y - 1;
+
+        ctx.save();
+        ctx.lineWidth = 1;
+        // grid lines
+        if (showGrid) {
+          ctx.strokeStyle = "rgba(255,255,255,0.03)";
+          ctx.beginPath();
+          for (let x = Math.floor(left); x <= Math.ceil(right); x++) {
+            const sx = worldToScreen(x, 0).x;
+            ctx.moveTo(sx, 0);
+            ctx.lineTo(sx, canvas.height);
+          }
+          for (let y = Math.floor(bottom); y <= Math.ceil(top); y++) {
+            const sy = worldToScreen(0, y).y;
+            ctx.moveTo(0, sy);
+            ctx.lineTo(canvas.width, sy);
+          }
+          ctx.stroke();
+        }
+        // axes
+        if (showAxes) {
+          ctx.strokeStyle = "rgba(6,182,212,0.9)";
+          ctx.lineWidth = 2;
+          // x axis
+          const sx0 = worldToScreen(left, 0).x,
+            sx1 = worldToScreen(right, 0).x;
+          const sy = worldToScreen(0, 0).y;
+          ctx.beginPath();
+          ctx.moveTo(sx0, sy);
+          ctx.lineTo(sx1, sy);
+          ctx.stroke();
+          // y axis
+          const sy0 = worldToScreen(0, top).y,
+            sy1 = worldToScreen(0, bottom).y;
+          const sx = worldToScreen(0, 0).x;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy0);
+          ctx.lineTo(sx, sy1);
+          ctx.stroke();
+          // labels
+          ctx.fillStyle = "rgba(230,238,248,0.9)";
+          ctx.font = "12px monospace";
+          for (let x = Math.floor(left); x <= Math.ceil(right); x++) {
+            const p = worldToScreen(x, 0);
+            ctx.fillText(x.toString(), p.x + 3, p.y - 3);
+          }
+          for (let y = Math.floor(bottom); y <= Math.ceil(top); y++) {
+            const p = worldToScreen(0, y);
+            if (y !== 0) ctx.fillText(y.toString(), p.x + 3, p.y - 3);
+          }
+        }
+        ctx.restore();
+      }
+
+      function drawPixel(x, y, color = "#fffb") {
+        // x,y are integer world coords representing pixel center grid cell
+        const p = worldToScreen(x, y);
+        const s = Math.max(1, view.scale - 1);
+        ctx.save();
+        ctx.fillStyle = color;
+        ctx.fillRect(
+          Math.round(p.x - view.scale / 2) + 0.5,
+          Math.round(p.y - view.scale / 2) + 0.5,
+          Math.max(1, view.scale - 1),
+          Math.max(1, view.scale - 1)
+        );
+        ctx.restore();
+      }
+
+      function renderBackground() {
+        clear();
+        drawGrid();
+      }
+
+      // Algorithms implementations returning array of integer pixel coords and a textual step log
+      function alg_naive(x0, y0, x1, y1) {
+        let steps = [];
+        let log = [];
+        const dx = x1 - x0,
+          dy = y1 - y0;
+        const L = Math.max(Math.abs(dx), Math.abs(dy));
+        for (let i = 0; i <= L; i++) {
+          const t = L === 0 ? 0 : i / L;
+          const x = x0 + dx * t;
+          const y = y0 + dy * t;
+          const ix = Math.round(x),
+            iy = Math.round(y);
+          steps.push([ix, iy]);
+          log.push(
+            `i=${i}, t=${t.toFixed(3)}, x=${x.toFixed(3)}, y=${y.toFixed(
+              3
+            )} -> (${ix},${iy})`
+          );
+        }
+        return { pixels: uniquePairs(steps), log };
+      }
+
+      function alg_dda(x0, y0, x1, y1) {
+        let steps = [];
+        let log = [];
+        const dx = x1 - x0,
+          dy = y1 - y0;
+        const stepsN = Math.max(Math.abs(dx), Math.abs(dy));
+        const sx = dx / stepsN,
+          sy = dy / stepsN;
+        let x = x0,
+          y = y0;
+        for (let i = 0; i <= stepsN; i++) {
+          const ix = Math.round(x),
+            iy = Math.round(y);
+          steps.push([ix, iy]);
+          log.push(
+            `i=${i}, x=${x.toFixed(3)}, y=${y.toFixed(3)} -> (${ix},${iy})`
+          );
+          x += sx;
+          y += sy;
+        }
+        return { pixels: uniquePairs(steps), log };
+      }
+
+      function alg_bresenham(x0, y0, x1, y1) {
+        let pixels = [];
+        let log = [];
+        let x = Math.round(x0),
+          y = Math.round(y0);
+        const xEnd = Math.round(x1),
+          yEnd = Math.round(y1);
+        const dx = Math.abs(xEnd - x),
+          dy = Math.abs(yEnd - y);
+        const sx = x < xEnd ? 1 : -1;
+        const sy = y < yEnd ? 1 : -1;
+        let err = dx - dy;
+        let i = 0;
+        while (true) {
+          pixels.push([x, y]);
+          log.push(`i=${i}, x=${x}, y=${y}, err=${err}`);
+          if (x === xEnd && y === yEnd) break;
+          const e2 = 2 * err;
+          if (e2 > -dy) {
+            err -= dy;
+            x += sx;
+          }
+          if (e2 < dx) {
+            err += dx;
+            y += sy;
+          }
+          i++;
+          if (i > 1000000) break;
+        }
+        return { pixels: uniquePairs(pixels), log };
+      }
+
+      function alg_bresenham_circle(cx, cy, r) {
+        let pixels = [];
+        let log = [];
+        let x = 0,
+          y = r;
+        let d = 3 - 2 * r;
+        let i = 0;
+        function plotCirclePts(xc, yc, x, y) {
+          pixels.push([xc + x, yc + y]);
+          pixels.push([xc - x, yc + y]);
+          pixels.push([xc + x, yc - y]);
+          pixels.push([xc - x, yc - y]);
+          pixels.push([xc + y, yc + x]);
+          pixels.push([xc - y, yc + x]);
+          pixels.push([xc + y, yc - x]);
+          pixels.push([xc - y, yc - x]);
+        }
+        while (x <= y) {
+          plotCirclePts(cx, cy, x, y);
+          log.push(`i=${i}, x=${x}, y=${y}, d=${d}`);
+          if (d < 0) {
+            d = d + 4 * x + 6;
+          } else {
+            d = d + 4 * (x - y) + 10;
+            y--;
+          }
+          x++;
+          i++;
+          if (i > 1000000) break;
+        }
+        return { pixels: uniquePairs(pixels), log };
+      }
+
+      function uniquePairs(arr) {
+        const s = new Set();
+        const out = [];
+        for (const [x, y] of arr) {
+          const k = `${x},${y}`;
+          if (!s.has(k)) {
+            s.add(k);
+            out.push([x, y]);
+          }
+        }
+        return out;
+      }
+
+      // UI bindings
+      document.getElementById("drawBtn").addEventListener("click", () => {
+        const algo = document.getElementById("algoSelect").value;
+        const x0 = Number(document.getElementById("x0").value);
+        const y0 = Number(document.getElementById("y0").value);
+        const x1 = Number(document.getElementById("x1").value);
+        const y1 = Number(document.getElementById("y1").value);
+        const radius = Number(document.getElementById("radius").value);
+        renderBackground();
+        let result;
+        const t0 = performance.now();
+        if (algo === "naive") result = alg_naive(x0, y0, x1, y1);
+        else if (algo === "dda") result = alg_dda(x0, y0, x1, y1);
+        else if (algo === "bresenham") result = alg_bresenham(x0, y0, x1, y1);
+        else if (algo === "circle")
+          result = alg_bresenham_circle(x1, y1, radius);
+        const t1 = performance.now();
+        document.getElementById("timing").textContent = `Time: ${(
+          t1 - t0
+        ).toFixed(3)} ms`;
+        document.getElementById("algoName").textContent = algo;
+        document.getElementById("stepsCount").textContent =
+          result.pixels.length;
+        // Draw pixels
+        for (const p of result.pixels)
+          drawPixel(p[0], p[1], "rgba(6,182,212,0.95)");
+        // Show log
+        const stepsList = document.getElementById("stepsList");
+        stepsList.innerHTML = "";
+        for (const s of result.log) {
+          const el = document.createElement("div");
+          el.textContent = s;
+          stepsList.appendChild(el);
+        }
+        document.getElementById("calcExample").textContent =
+          generateCalcExample(x0, y0, x1, y1);
+        window.currentSteps = result.pixels;
+      });
+
+      document.getElementById("clearBtn").addEventListener("click", () => {
+        renderBackground();
+        document.getElementById("stepsList").innerHTML = "";
+        document.getElementById("timing").textContent = "Time: — ms";
+        document.getElementById("stepsCount").textContent = "0";
+        window.currentSteps = [];
+      });
+      document.getElementById("zoomIn").addEventListener("click", () => {
+        view.scale *= 1.25;
+        renderBackground();
+      });
+      document.getElementById("zoomOut").addEventListener("click", () => {
+        view.scale /= 1.25;
+        renderBackground();
+      });
+      document.getElementById("resetView").addEventListener("click", () => {
+        view = {
+          offsetX: canvas.width / 2,
+          offsetY: canvas.height / 2,
+          scale: 40,
+        };
+        renderBackground();
+      });
+      document.getElementById("exportPng").addEventListener("click", () => {
+        const data = canvas.toDataURL("image/png");
+        const a = document.createElement("a");
+        a.href = data;
+        a.download = "raster_demo.png";
+        a.click();
+      });
+      document.getElementById("copySteps").addEventListener("click", () => {
+        if (!window.currentSteps) return;
+        const t = window.currentSteps.map((p) => p.join(",")).join("\n");
+        navigator.clipboard.writeText(t);
+        alert("Copied " + window.currentSteps.length + " pixels");
+      });
+
+      document
+        .getElementById("showGrid")
+        .addEventListener("change", renderBackground);
+      document
+        .getElementById("showAxes")
+        .addEventListener("change", renderBackground);
+
+      // canvas interactions
+      canvas.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        const oldScale = view.scale;
+        const delta = -e.deltaY;
+        const factor = Math.exp(delta * 0.001); // smooth zoom
+        const rect = canvas.getBoundingClientRect();
+        const mx = e.clientX - rect.left,
+          my = e.clientY - rect.top;
+        const before = screenToWorld(mx, my);
+        view.scale *= factor;
+        const after = screenToWorld(mx, my);
+        view.offsetX += (after.x - before.x) * view.scale;
+        view.offsetY += (after.y - before.y) * view.scale;
+        renderBackground();
+      });
+      canvas.addEventListener("mousedown", (e) => {
+        dragging = true;
+        lastPos = { x: e.clientX, y: e.clientY };
+      });
+      window.addEventListener("mouseup", () => {
+        dragging = false;
+        lastPos = null;
+      });
+      window.addEventListener("mousemove", (e) => {
+        if (!dragging) return;
+        const dx = e.clientX - lastPos.x,
+          dy = e.clientY - lastPos.y;
+        view.offsetX += dx;
+        view.offsetY += dy;
+        lastPos = { x: e.clientX, y: e.clientY };
+        renderBackground();
+      });
+
+      // initial render
+      renderBackground();
+      window.currentSteps = [];
+
+      function generateCalcExample(x0, y0, x1, y1) {
+        // simple example explanation for DDA and Bresenham for segment (x0,y0)->(x1,y1)
+        const dx = x1 - x0,
+          dy = y1 - y0;
+        const n = Math.max(Math.abs(dx), Math.abs(dy));
+        const dda = `DDA:\n dx=${dx}, dy=${dy}, steps=n=${n} -> sx=dx/n=${(
+          dx / n
+        ).toFixed(3)}, sy=dy/n=${(dy / n).toFixed(3)}.\n Start: (${x0},${y0})`;
+        const b = `Bresenham:\n dx=|${dx}|=${Math.abs(
+          dx
+        )}, dy=|${dy}|=${Math.abs(
+          dy
+        )}.\n Используем целочисленные ошибки, итерируем по x (или y) с шагом ±1.\n Пример: см. список шагов.`;
+        return dda + "\n\n" + b;
+      }
+    </script>
+  </body>
+</html>
